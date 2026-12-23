@@ -41,6 +41,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.CacheControl
 import okhttp3.Headers
@@ -514,7 +516,6 @@ class MangaDex(
         }
 
         (firstPage.data + otherPages.awaitAll().flatten())
-            .filterNot { it.attributes.isInvalid }
             .map { it.toSChapter() }
     }
 
@@ -536,6 +537,7 @@ class MangaDex(
         }
 
         val unavailablePrefix = if (attr.isUnavailable) "${intl["chapter_unavailable_prefix"]} - " else ""
+        val externalPrefix = if (attr.isExternalOnly) "${intl["chapter_external_prefix"]} - " else ""
         val languagePrefix = if (dexLang == ALL_LANGUAGES) "[${attr.translatedLanguage}] " else ""
 
         return SChapter(
@@ -546,9 +548,14 @@ class MangaDex(
                 .ifEmpty { "Oneshot" }
                 .removeEntities(),
             dateUpload = Instant.tryParse(attr.publishAt),
-            scanlators = listOf(languagePrefix + unavailablePrefix + credits),
+            scanlators = listOf(languagePrefix + unavailablePrefix + externalPrefix + credits),
         ).apply {
-            if (attr.isUnavailable) memo = buildJsonObject { put(MEMO_UNAVAILABLE, true) }
+            if (attr.isUnavailable || attr.isExternalOnly) {
+                memo = buildJsonObject {
+                    if (attr.isUnavailable) put(MEMO_UNAVAILABLE, true)
+                    if (attr.isExternalOnly) put(MEMO_EXTERNAL_URL, attr.externalUrl.orEmpty())
+                }
+            }
         }
     }
 
@@ -593,6 +600,10 @@ class MangaDex(
         if (chapter.memo[MEMO_UNAVAILABLE]?.booleanOrNull == true) {
             throw Exception(intl["chapter_unavailable"])
         }
+
+        chapter.memo[MEMO_EXTERNAL_URL]?.jsonPrimitive?.contentOrNull
+            ?.takeIf(String::isNotEmpty)
+            ?.let { throw Exception(intl.format("chapter_external", it)) }
 
         val atHomeUrl = "$API_URL/at-home/server/${chapter.url.uuid()}" +
             if (preferences.forceStandardHttps) "?forcePort443=true" else ""
@@ -846,6 +857,7 @@ private const val LATEST_CHAPTER_LIMIT = 100
 private const val API_URL = "https://api.mangadex.org"
 
 private const val MEMO_UNAVAILABLE = "unavailable"
+private const val MEMO_EXTERNAL_URL = "externalUrl"
 
 private const val PREFIX_ID_SEARCH = "id:"
 private const val PREFIX_CH_SEARCH = "ch:"
